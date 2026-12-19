@@ -1,0 +1,11 @@
+// 签名和包名。不要直接改这个文件：在同一个目录新建 Local.xcconfig（已被 .gitignore 忽略），写你自己的值，例如
+//
+//   DEVELOPMENT_TEAM = ABCDE12345
+//   REMO_BUNDLE_PREFIX = com.yourname.remo
+//
+// DEVELOPMENT_TEAM：你的 Apple 开发团队 ID（Xcode › 设置 › 账户 里能看到，免费的个人团队也行）。
+// REMO_BUNDLE_PREFIX：包名前缀。app.remo 已经被别人的团队注册过，装到真机上要换成你自己的。
+DEVELOPMENT_TEAM =
+REMO_BUNDLE_PREFIX = app.remo
+
+#include? "Local.xcconfig"

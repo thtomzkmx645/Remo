@@ -1,0 +1,11 @@
+build/
+DerivedData/
+*.xcodeproj/xcuserdata/
+*.xcworkspace/xcuserdata/
+.DS_Store
+# XcodeGen 生成的工程：运行 xcodegen generate
+Remo.xcodeproj/
+# 自己的签名设置（见 Config/Signing.xcconfig）
+Config/Local.xcconfig
+__pycache__/
+*.pyc

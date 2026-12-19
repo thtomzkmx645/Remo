@@ -1,0 +1,6 @@
+zeroconf
+qrcode
+pystray
+Pillow
+comtypes
+sounddevice

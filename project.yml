@@ -1,0 +1,111 @@
+name: Remo
+options:
+  bundleIdPrefix: app.remo
+  deploymentTarget:
+    iOS: "26.0"
+    macOS: "26.0"
+  createIntermediateGroups: true
+  developmentLanguage: zh-Hans
+# 团队 ID 和包名前缀在 Config/Signing.xcconfig（自己的值写进 Config/Local.xcconfig）
+configFiles:
+  Debug: Config/Signing.xcconfig
+  Release: Config/Signing.xcconfig
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    CODE_SIGN_STYLE: Automatic
+    ENABLE_USER_SCRIPT_SANDBOXING: YES
+targets:
+  Remo:
+    type: application
+    platform: iOS
+    sources:
+      - path: iOS
+      - path: Shared
+      - path: Island
+    dependencies:
+      - target: RemoWidgets
+    # 灵动岛推送（Remo 在后台时 Mac 通过 Apple 推送更新灵动岛）要付费的 Apple 开发者账号：
+    # 免费的个人团队没有推送能力，加上就签不了名。换成付费团队后取消下面的注释：
+    # entitlements:
+    #   path: iOS/Remo.entitlements
+    #   properties:
+    #     aps-environment: development
+    info:
+      path: iOS/Info.plist
+      properties:
+        CFBundleDisplayName: Remo
+        UILaunchScreen: {}
+        UIApplicationSupportsIndirectInputEvents: true
+        # 让触控板每秒发 120 次光标位置（ProMotion 屏幕），不加这个 iPhone 最多 60 次
+        CADisableMinimumFrameDurationOnPhone: true
+        UIRequiresFullScreen: false
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        NSLocalNetworkUsageDescription: Remo 需要在局域网里找到你的 Mac 并与它连接。
+        NSBonjourServices:
+          - _remo._tcp
+        NSCameraUsageDescription: 扫描 Mac 上 Remo 显示的配对二维码。
+        NSMicrophoneUsageDescription: 按住说话时用 iPhone 的麦克风收音，声音只传给你配对的 Mac。
+        # 灵动岛：在别的应用里也能对 Mac 说话（说话时 Remo 在后台录音）
+        NSSupportsLiveActivities: true
+        UIBackgroundModes:
+          - audio
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: false
+        CFBundleURLTypes:
+          - CFBundleURLName: app.remo.pair
+            CFBundleURLSchemes:
+              - remo
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(REMO_BUNDLE_PREFIX).ios
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  RemoWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: Widgets
+      - path: Island
+    info:
+      path: Widgets/Info.plist
+      properties:
+        CFBundleDisplayName: Remo
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.widgetkit-extension
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(REMO_BUNDLE_PREFIX).ios.widgets
+        TARGETED_DEVICE_FAMILY: "1"
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
+  RemoMac:
+    type: application
+    platform: macOS
+    sources:
+      - path: Mac
+      - path: Shared
+    info:
+      path: Mac/Info.plist
+      properties:
+        CFBundleDisplayName: Remo
+        CFBundleName: Remo
+        LSUIElement: true
+        LSApplicationCategoryType: public.app-category.utilities
+        NSLocalNetworkUsageDescription: Remo 需要在局域网里等待 iPhone 连接。
+        NSBonjourServices:
+          - _remo._tcp
+        NSAppleEventsUsageDescription: Remo 需要控制其他应用来切换前台应用。
+        # 推送灵动岛时签名用的开发团队 ID
+        RemoTeamID: $(DEVELOPMENT_TEAM)
+    settings:
+      base:
+        PRODUCT_NAME: Remo
+        PRODUCT_BUNDLE_IDENTIFIER: $(REMO_BUNDLE_PREFIX).mac
+        ENABLE_HARDENED_RUNTIME: YES
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
