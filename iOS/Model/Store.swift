@@ -152,6 +152,8 @@ final class Store {
     var lastMacID: String? { didSet { UserDefaults.standard.set(lastMacID, forKey: "lastMacID") } }
 
     var tab: AppTab = .home
+    /// 触控板正在使用中：触控板页的按钮、标签栏、常驻条和横屏导航暂时收起（不保存）
+    var trackpadImmersed = false
     var layoutsSection: LayoutsSection = .shortcuts
     /// 「快捷键」页手动选的布局；nil 表示跟随 Mac 前台应用
     var pinnedProfileID: String?

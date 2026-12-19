@@ -122,9 +122,14 @@ struct RootView: View {
     @Environment(Store.self) private var store
     @Environment(MacLink.self) private var link
     @Environment(\.verticalSizeClass) private var vSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// 横屏时灵动岛在左边（手机逆时针转）
     @State private var islandOnLeft = true
     @State private var insets = EdgeInsets()
+    /// 横屏导航在窗口里的位置（触控板页要让出这块，并且把触控区铺到它下面）
+    @State private var railFrame: CGRect?
+    /// 导航和屏幕边、和页面之间的间距
+    private static let railGap: CGFloat = 10
     /// 底部常驻条展开成的快捷面板
     @State private var panelOpen = false
 
@@ -132,9 +137,14 @@ struct RootView: View {
         @Bindable var store = store
         let landscape = vSize == .compact
         let onTrackpad = store.tab == .trackpad
-        // 导航和页面并排（页面不会被盖住），导航本身挪进屏幕边上空着的那条里
+        // 正在用触控板：标签栏、常驻条、横屏导航都先收起
+        let immersed = onTrackpad && store.trackpadImmersed
+        // 导航和页面并排（页面不会被盖住），导航本身挪进屏幕边上空着的那条里。
+        // 导航排在页面上层：触控板页的触控区会铺到导航下面
         HStack(spacing: 0) {
-            if landscape && !islandOnLeft { rail($store.tab, edge: .leading, inset: insets.leading) }
+            if landscape && !islandOnLeft {
+                rail($store.tab, edge: .leading, inset: insets.leading, hidden: immersed).zIndex(1)
+            }
             VStack(spacing: 0) {
             // Mac 上的应用在等你同意：App 在前台时看不到自己的灵动岛，就放在页面上面（把页面往下推，不盖住）
             if let ask = link.asks.first {
@@ -150,24 +160,26 @@ struct RootView: View {
                     Group {
                         if landscape { Color.pageBackground.ignoresSafeArea() } else { TrackpadView() }
                     }
-                    .hidesTabBar(landscape)
+                    .hidesTabBar(landscape || immersed)
                 }
                 Tab(AppTab.shortcuts.title, systemImage: AppTab.shortcuts.symbol, value: AppTab.shortcuts) { ShortcutsView().hidesTabBar(landscape) }
                 Tab(AppTab.layouts.title, systemImage: AppTab.layouts.symbol, value: AppTab.layouts) { LayoutsView().hidesTabBar(landscape) }
             }
             .tabBarMinimizeBehavior(.onScrollDown)
             // 常驻条（前台应用 + 发送 + 说话）在每个页面都一样，触控板页也不例外
-            .modifier(BottomAccessory(enabled: !landscape, open: openPanel))
+            .modifier(BottomAccessory(enabled: !landscape && !immersed, open: openPanel))
             .overlay {
                 if landscape && onTrackpad {
-                    TrackpadView()
+                    TrackpadView(rail: trackpadRail)
                         .transition(.asymmetric(insertion: .identity, removal: .opacity))
                 }
             }
             .animation(.smooth(duration: 0.3), value: onTrackpad)
             }
             .animation(.snappy, value: link.asks.first?.id)
-            if landscape && islandOnLeft { rail($store.tab, edge: .trailing, inset: insets.trailing) }
+            if landscape && islandOnLeft {
+                rail($store.tab, edge: .trailing, inset: insets.trailing, hidden: immersed).zIndex(1)
+            }
         }
         .background(Color.pageBackground.ignoresSafeArea())
         .onGeometryChange(for: EdgeInsets.self) { $0.safeAreaInsets } action: { insets = $0 }
@@ -193,11 +205,23 @@ struct RootView: View {
 
 extension RootView {
     /// 导航离屏幕边 10、和页面之间留 10。屏幕边上那条安全区（横屏时约 60）本来空着：
-    /// 用负的外边距让导航画进去，并排时只占「超出安全区」的那一点宽度
-    fileprivate func rail(_ tab: Binding<AppTab>, edge: Edge, inset: CGFloat) -> some View {
+    /// 用负的外边距让导航画进去，并排时只占「超出安全区」的那一点宽度。
+    /// 正在用触控板时朝屏幕边缩小、淡出，但位置照旧占着，页面和触控区都不跟着变
+    fileprivate func rail(_ tab: Binding<AppTab>, edge: Edge, inset: CGFloat, hidden: Bool) -> some View {
         GlassRail(tab: tab)
-            .padding(edge == .trailing ? .leading : .trailing, 10)
-            .padding(edge == .trailing ? .trailing : .leading, 10 - inset)
+            .modifier(Recede(hidden: hidden, edge: edge, reduceMotion: reduceMotion))
+            // 量的是布局位置，不受收起时的缩放、位移影响，触控区不会跟着变
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { railFrame = $0 }
+            .onDisappear { railFrame = nil }
+            .padding(edge == .trailing ? .leading : .trailing, Self.railGap)
+            .padding(edge == .trailing ? .trailing : .leading, Self.railGap - inset)
+    }
+
+    /// 给横屏触控板页：导航在哪一边、在哪里、触控区要往那边多铺多少
+    fileprivate var trackpadRail: TrackpadRail? {
+        guard let railFrame else { return nil }
+        return TrackpadRail(edge: islandOnLeft ? .trailing : .leading, frame: railFrame,
+                            bleed: railFrame.width + Self.railGap * 2)
     }
 }
 

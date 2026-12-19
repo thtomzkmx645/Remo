@@ -6,10 +6,16 @@ import UIKit
 /// - 底部：键盘 + 一整条「左键 | 右键」，像笔记本触控板下沿的按键条；长按左键 = 拖动锁定
 /// - 发送、按住说话：竖屏在系统常驻条里（每个页面都在同一个位置），横屏放在右下角
 /// - 收起后只留「⋯」（横屏还留发送和说话），触控面积最大
+/// - 手指在触控区上移动、滚动、拖动时，周围的按钮连同标签栏、常驻条、横屏导航一起收起，整屏都是触控区；
+///   全部抬起约 0.55 秒后恢复（这段时间里再按下会继续保持收起，方便抬手再接着挪指针）
 struct TrackpadView: View {
+    /// 横屏时的侧边导航：触控区铺到导航下面，导航浮在触控区上
+    var rail: TrackpadRail? = nil
     @Environment(Store.self) private var store
     @Environment(MacLink.self) private var link
     @Environment(\.verticalSizeClass) private var vSize
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var revealWork: DispatchWorkItem?
     @AppStorage("trackpad.compact") private var compact = false
     @State private var hint: String?
     @State private var hintWork: DispatchWorkItem?
@@ -19,29 +25,46 @@ struct TrackpadView: View {
     @State private var shields: [String: CGRect] = [:]
     /// 进场动画：顶部从上方、底部从下方滑进来
     @State private var entered = false
+    /// 底部安全区高度（竖屏含标签栏和常驻条）
+    @State private var bottomInset: CGFloat = 0
+    /// 收起时标签栏、常驻条让开，安全区变小；底部按钮条按收起前的高度垫着，
+    /// 在它们离开、回来的过程中都原地不动，不会往下掉一截
+    @State private var bottomHold: CGFloat?
 
     private var landscape: Bool { vSize == .compact }
     private var leftHanded: Bool { store.settings.leftHanded }
     private let rowHeight: CGFloat = 52
+    /// 正在用触控板：周围的按钮先让开
+    private var immersed: Bool { store.trackpadImmersed }
+    /// 抬手后多久恢复
+    private static let revealDelay: TimeInterval = 0.55
 
     var body: some View {
         ZStack {
-            surface.ignoresSafeArea()
+            surface
+                .ignoresSafeArea()
+                .padding(rail?.edge == .leading ? .leading : .trailing, -(rail?.bleed ?? 0))
                 .opacity(entered ? 1 : 0)
-            VStack(spacing: 0) {
-                topBar
-                    .modifier(SlideIn(on: entered, dy: -28, anchor: .top))
-                status
-                    .opacity(entered ? 1 : 0)
-                Spacer(minLength: 0)
-                bottom
-                    .modifier(SlideIn(on: entered, dy: 44, anchor: .bottom))
+            // 用 GeometryReader 在同一次布局里读安全区，垫高和安全区变化同时生效，不会闪一帧
+            GeometryReader { proxy in
+                VStack(spacing: 0) {
+                    topBar
+                        .modifier(SlideIn(on: entered, dy: -28, anchor: .top))
+                        .modifier(Recede(hidden: immersed, edge: .top, reduceMotion: reduceMotion))
+                    status
+                        .opacity(entered ? 1 : 0)
+                    Spacer(minLength: 0)
+                    bottom
+                        .modifier(SlideIn(on: entered, dy: 44, anchor: .bottom))
+                        .modifier(Recede(hidden: immersed && !typing, edge: .bottom, reduceMotion: reduceMotion))
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .padding(.horizontal, 12)
+                .padding(.top, landscape ? 8 : 4)
+                .padding(.bottom, (landscape ? 6 : 10) + lift(proxy.safeAreaInsets.bottom))
             }
-            .padding(.horizontal, 12)
-            .padding(.top, landscape ? 8 : 4)
-            .padding(.bottom, landscape ? 6 : 10)
+            .onGeometryChange(for: CGFloat.self) { $0.safeAreaInsets.bottom } action: { bottomChanged($0) }
         }
-        .background(Color.cardBackground.opacity(entered ? 1 : 0))
         .animation(.snappy(duration: 0.28), value: compact)
         .animation(.snappy, value: hint)
         .animation(.snappy, value: typing)
@@ -49,7 +72,9 @@ struct TrackpadView: View {
         // 在触控区上滑动时，系统的边缘手势（通知中心、控制中心、回主屏幕）要多划一下才出来
         .defersSystemGestures(on: .all)
         .persistentSystemOverlays(.hidden)
-        .onChange(of: link.isConnected) { _, on in if !on { dragLock = false } }
+        .onChange(of: link.isConnected) { _, on in
+            if !on { dragLock = false; reveal(animated: true) }
+        }
         .onAppear {
             entered = false
             withAnimation(.spring(duration: 0.5, bounce: 0.22).delay(0.06)) { entered = true }
@@ -58,6 +83,8 @@ struct TrackpadView: View {
             entered = false
             if dragLock { link.send(.button(button: .left, down: false)); dragLock = false }
             typing = false
+            reveal(animated: false)
+            bottomHold = nil
         }
     }
 
@@ -65,10 +92,11 @@ struct TrackpadView: View {
 
     private var surface: some View {
         ZStack {
+            Color.cardBackground
             DotGrid()
             TrackpadSurface(link: link, settings: store.settings.trackpad, haptics: store.settings.haptics,
                             dragLocked: dragLock, onDragLockEnded: { dragLock = false }, onHint: showHint,
-                            shielded: Array(shields.values))
+                            shielded: activeShields, onPhase: touchPhase)
             if !link.isConnected {
                 VStack(spacing: 10) {
                     MascotView(mood: link.mood).frame(width: 110)
@@ -147,7 +175,7 @@ struct TrackpadView: View {
                     .padding(.horizontal, 12).padding(.vertical, 7)
                     .glassEffect(.regular, in: .capsule)
                     .transition(.blurReplace)
-            } else if link.isConnected, !dragLock {
+            } else if link.isConnected, !dragLock, !immersed {
                 Text(caption)
                     .font(.caption2).foregroundStyle(.tertiary)
                     .lineLimit(1)
@@ -259,6 +287,63 @@ struct TrackpadView: View {
 
     private var mic: some View {
         VoiceButton(style: .circle(rowHeight)).shield("mic", $shields)
+    }
+
+    // MARK: 触控时收起周围的按钮
+
+    /// 收起时让出按钮区域；横屏导航浮在触控区上，平时也要让出来
+    private var activeShields: [CGRect] {
+        guard !immersed else { return [] }
+        var rects = Array(shields.values)
+        if let frame = rail?.frame { rects.append(frame) }
+        return rects
+    }
+
+    private func touchPhase(_ phase: TrackpadTouchPhase) {
+        switch phase {
+        case .began:
+            // 抬手后很快又按下（接着挪指针）：保持收起
+            revealWork?.cancel()
+        case .engaged:
+            revealWork?.cancel()
+            guard link.isConnected, !immersed else { return }
+            if bottomHold == nil { bottomHold = bottomInset }
+            withAnimation(TrackpadMotion.recede(reduceMotion)) { store.trackpadImmersed = true }
+        case .ended:
+            guard immersed else { return }
+            revealWork?.cancel()
+            let work = DispatchWorkItem { reveal(animated: true) }
+            revealWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.revealDelay, execute: work)
+        }
+    }
+
+    private func reveal(animated: Bool) {
+        revealWork?.cancel()
+        revealWork = nil
+        guard store.trackpadImmersed else { return }
+        if animated {
+            withAnimation(TrackpadMotion.reveal(reduceMotion)) { store.trackpadImmersed = false }
+        } else {
+            store.trackpadImmersed = false
+        }
+        // 兜底：标签栏一直没回来（比如中途转了屏），就不再垫着
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            guard !store.trackpadImmersed, bottomHold != nil else { return }
+            withAnimation(.smooth(duration: 0.3)) { bottomHold = nil }
+        }
+    }
+
+    /// 安全区比收起前小了多少，底部按钮条就垫高多少
+    private func lift(_ inset: CGFloat) -> CGFloat {
+        guard let bottomHold else { return 0 }
+        return max(0, bottomHold - inset)
+    }
+
+    private func bottomChanged(_ inset: CGFloat) {
+        bottomInset = inset
+        // 标签栏、常驻条已经回来了，不用再垫
+        if !immersed, let hold = bottomHold, inset >= hold - 0.5 { bottomHold = nil }
     }
 
     // MARK: 动作
@@ -472,6 +557,59 @@ final class DirectTextField: UITextField {
     override func deleteBackward() {
         if (text ?? "").isEmpty { onDeleteWhenEmpty() }
         super.deleteBackward()
+    }
+}
+
+/// 横屏侧边导航在哪一边、在窗口里的位置
+struct TrackpadRail: Equatable {
+    var edge: HorizontalEdge
+    var frame: CGRect
+    /// 页面边缘到屏幕边缘的距离（导航宽度加两侧间距），触控区往这边多铺这么多
+    var bleed: CGFloat
+}
+
+/// 触控时收起、抬手后恢复的动画：收起快而干脆，恢复带一点回弹
+enum TrackpadMotion {
+    static func recede(_ reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeOut(duration: 0.18) : .smooth(duration: 0.26)
+    }
+    static func reveal(_ reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeInOut(duration: 0.22) : .spring(duration: 0.46, bounce: 0.16)
+    }
+}
+
+/// 收起：朝所在的屏幕边缩小、移开并淡出；关闭「减弱动态效果」时只淡出
+struct Recede: ViewModifier {
+    var hidden: Bool
+    var edge: Edge
+    var reduceMotion: Bool
+
+    func body(content: Content) -> some View {
+        let move = hidden && !reduceMotion
+        content
+            .scaleEffect(move ? 0.86 : 1, anchor: anchor)
+            .offset(x: move ? shift.width : 0, y: move ? shift.height : 0)
+            .opacity(hidden ? 0 : 1)
+            .allowsHitTesting(!hidden)
+            .accessibilityHidden(hidden)
+    }
+
+    private var anchor: UnitPoint {
+        switch edge {
+        case .top: .top
+        case .bottom: .bottom
+        case .leading: .leading
+        case .trailing: .trailing
+        }
+    }
+
+    private var shift: CGSize {
+        switch edge {
+        case .top: CGSize(width: 0, height: -12)
+        case .bottom: CGSize(width: 0, height: 12)
+        case .leading: CGSize(width: -12, height: 0)
+        case .trailing: CGSize(width: 12, height: 0)
+        }
     }
 }
 

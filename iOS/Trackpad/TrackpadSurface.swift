@@ -21,8 +21,8 @@ final class TrackpadSurfaceView: UIView {
     var move: (Double, Double) -> Void = { _, _ in }
     var scroll: (Double, Double, ScrollPhase) -> Void = { _, _, _ in }
     var onHint: (String) -> Void = { _ in }
-    /// 第一根手指落下
-    var onTouchDown: () -> Void = {}
+    /// 一组触摸的进展，界面据此收起、恢复周围的按钮
+    var onPhase: (TrackpadTouchPhase) -> Void = { _ in }
     /// 浮在上面的按钮、面板所在区域（窗口坐标）。落在这里的触摸不归触控区，交给上面的按钮
     var shielded: [CGRect] = []
 
@@ -73,6 +73,10 @@ final class TrackpadSurfaceView: UIView {
     private var lastTapTime: TimeInterval = 0
     private var lastTapPoint = CGPoint.zero
     private var tapCount = 0
+
+    // 是否已确认在使用触控板（不是一次轻点）
+    private var engaged = false
+    private var engageWork: DispatchWorkItem?
 
     private var link: CADisplayLink?
     private var dots: [ObjectIdentifier: CAShapeLayer] = [:]
@@ -133,6 +137,8 @@ final class TrackpadSurfaceView: UIView {
             suppressTap = hadMomentum
             if active.count == 1, !dragLocked { scheduleLongPress() }
             light.prepare()
+            onPhase(.began)
+            scheduleEngage()
         } else {
             maxCount = max(maxCount, active.count)
             longPress?.cancel()
@@ -166,6 +172,7 @@ final class TrackpadSurfaceView: UIView {
         lastTime = now
         travelled += hypot(d.x, d.y)
         let t = settings
+        defer { engageIfCommitted() }
 
         // 三指拖移中：剩几根手指都继续拖，全部抬起才松开
         if mode == .threeDrag {
@@ -259,6 +266,9 @@ final class TrackpadSurfaceView: UIView {
             return
         }
         longPress?.cancel()
+        engageWork?.cancel()
+        engaged = false
+        onPhase(.ended)
         let now = event?.timestamp ?? CACurrentMediaTime()
         let duration = now - startTime
         flush()
@@ -322,6 +332,33 @@ final class TrackpadSurfaceView: UIView {
         scrolling = false
     }
 
+    /// 按住超过轻点的时长（0.3 秒）也算在用：多半是要拖动
+    private func scheduleEngage() {
+        engageWork?.cancel()
+        let w = DispatchWorkItem { [weak self] in
+            guard let self, !self.active.isEmpty else { return }
+            self.engage()
+        }
+        engageWork = w
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: w)
+    }
+
+    /// 已经不可能是轻点（移动超过轻点的范围、开始滚动 / 捏合 / 多指滑动 / 拖动）时才算在用，
+    /// 免得每次轻点都让周围的按钮闪一下
+    private func engageIfCommitted() {
+        guard !engaged, !active.isEmpty else { return }
+        let committed = travelled > 12 || dragging
+            || mode == .scroll || mode == .pinch || mode == .swipe || mode == .threeDrag
+        if committed { engage() }
+    }
+
+    private func engage() {
+        guard !engaged else { return }
+        engaged = true
+        engageWork?.cancel()
+        onPhase(.engaged)
+    }
+
     private func scheduleLongPress() {
         longPress?.cancel()
         let w = DispatchWorkItem { [weak self] in
@@ -373,7 +410,7 @@ final class TrackpadSurfaceView: UIView {
 
     private func fingerDistance() -> CGFloat {
         guard active.count >= 2 else { return 0 }
-        let a = active[0].location(in: self), b = active[1].location(in: self)
+        let a = active[0].location(in: nil), b = active[1].location(in: nil)
         return hypot(a.x - b.x, a.y - b.y)
     }
 
@@ -421,6 +458,8 @@ final class TrackpadSurfaceView: UIView {
 
     private func resetAll() {
         longPress?.cancel()
+        engageWork?.cancel()
+        engaged = false
         flush()
         stopMomentum()
         endScroll()
@@ -435,10 +474,11 @@ final class TrackpadSurfaceView: UIView {
         pendingScroll = .zero
     }
 
+    /// 用窗口坐标：触控区的位置、大小在手指按着时变了（布局变化），位移也不会跳
     private func centroid() -> CGPoint {
         guard !active.isEmpty else { return .zero }
         var x: CGFloat = 0, y: CGFloat = 0
-        for t in active { let p = t.location(in: self); x += p.x; y += p.y }
+        for t in active { let p = t.location(in: nil); x += p.x; y += p.y }
         return CGPoint(x: x / CGFloat(active.count), y: y / CGFloat(active.count))
     }
 
@@ -480,6 +520,9 @@ final class TrackpadSurfaceView: UIView {
     }
 }
 
+/// 一组触摸的进展：落下第一根手指、确认在用触控板（不是轻点）、全部抬起
+enum TrackpadTouchPhase { case began, engaged, ended }
+
 /// CADisplayLink 会强引用 target，用它中转，避免视图释放不掉
 private final class WeakTarget: NSObject {
     weak var view: TrackpadSurfaceView?
@@ -498,7 +541,7 @@ struct TrackpadSurface: UIViewRepresentable {
     var onDragLockEnded: () -> Void
     var onHint: (String) -> Void
     var shielded: [CGRect] = []
-    var onTouchDown: () -> Void = {}
+    var onPhase: (TrackpadTouchPhase) -> Void = { _ in }
 
     func makeUIView(context: Context) -> TrackpadSurfaceView { TrackpadSurfaceView() }
 
@@ -512,7 +555,7 @@ struct TrackpadSurface: UIViewRepresentable {
         v.move = { link.move(dx: $0, dy: $1) }
         v.scroll = { link.scroll(dx: $0, dy: $1, phase: $2) }
         v.onHint = onHint
-        v.onTouchDown = onTouchDown
+        v.onPhase = onPhase
         v.shielded = shielded
     }
 }
