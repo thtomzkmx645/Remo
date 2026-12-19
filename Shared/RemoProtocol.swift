@@ -65,6 +65,89 @@ struct KeyCombo: Codable, Hashable, Sendable {
     }
 }
 
+// MARK: - 语音工具的快捷键
+
+extension KeyCombo {
+    /// 记号：按住说话时让 Mac 照语音工具（Chatterfly）自己设的快捷键按，而不是手机上设的键。
+    /// 只在 Mac 的 MacInfo.voiceShortcut 不为空时发；Mac 按下时记住实际按的键，松开时照它松开
+    static let voiceTool = KeyCombo(key: "voicetool")
+}
+
+/// Mac 上语音工具自己设的语音快捷键（目前读的是 Chatterfly 的设置），Mac 读出来告诉手机
+struct VoiceShortcut: Codable, Hashable, Sendable {
+    /// 语音工具的名字，界面上显示「跟随 Chatterfly」
+    var tool: String
+    /// 依次按下的键，修饰键在前。修饰键分左右：lcmd / rcmd / lopt / ropt / lshift / rshift / lctrl / rctrl / fn；
+    /// 其余是 KeyCombo 的键名（c、space、return、f5…）
+    var keys: [String]
+
+    /// 例如「左⌥ + C」「右⌃ + 右⇧」
+    var display: String { keys.map(Self.label).joined(separator: " + ") }
+
+    static func label(_ key: String) -> String {
+        switch key {
+        case "lcmd": "左⌘"
+        case "rcmd": "右⌘"
+        case "lopt": "左⌥"
+        case "ropt": "右⌥"
+        case "lshift": "左⇧"
+        case "rshift": "右⇧"
+        case "lctrl": "左⌃"
+        case "rctrl": "右⌃"
+        case "fn": "fn"
+        default: KeyCombo.keySymbol(key)
+        }
+    }
+
+    static let modifierNames: Set<String> = ["lcmd", "rcmd", "lopt", "ropt", "lshift", "rshift", "lctrl", "rctrl", "fn"]
+}
+
+extension VoiceShortcut {
+    /// 从 Chatterfly 设置里的一项（{ keyNames: ["LeftOption", "C"], type: 0 }）换过来。
+    /// 认不出的键（比如大写锁定）返回 nil，手机就用自己设的键
+    init?(chatterfly item: Any) {
+        guard let dict = item as? [String: Any], let names = dict["keyNames"] as? [String], !names.isEmpty else { return nil }
+        var mods: [String] = [], others: [String] = []
+        for name in names {
+            guard let key = Self.chatterflyKey(name) else { return nil }
+            if Self.modifierNames.contains(key) {
+                if !mods.contains(key) { mods.append(key) }
+            } else {
+                others.append(key)
+            }
+        }
+        // 最多一个普通键（Chatterfly 的组合键也是这样）
+        guard others.count <= 1, !(mods.isEmpty && others.isEmpty) else { return nil }
+        tool = "Chatterfly"
+        keys = mods + others
+    }
+
+    private static func chatterflyKey(_ name: String) -> String? {
+        switch name {
+        case "LeftCmd", "LeftCommand": return "lcmd"
+        case "RightCmd", "RightCommand": return "rcmd"
+        case "LeftOption", "LeftAlt": return "lopt"
+        case "RightOption", "RightAlt": return "ropt"
+        case "LeftShift": return "lshift"
+        case "RightShift": return "rshift"
+        case "LeftCtrl", "LeftControl": return "lctrl"
+        case "RightCtrl", "RightControl": return "rctrl"
+        case "Function", "Fn": return "fn"
+        case "Space": return "space"
+        case "Return", "Enter": return "return"
+        case "Escape", "Esc": return "escape"
+        case "Delete", "Backspace": return "delete"
+        case "Tab": return "tab"
+        default:
+            let lower = name.lowercased()
+            if name.count == 1 { return lower }
+            // F1…F12
+            if lower.hasPrefix("f"), let n = Int(lower.dropFirst()), (1...12).contains(n) { return lower }
+            return nil
+        }
+    }
+}
+
 // MARK: - Windows
 
 extension KeyCombo {
@@ -239,6 +322,9 @@ struct MacInfo: Codable, Hashable, Sendable {
     var trackpad: MacTrackpadPrefs? = nil
     /// 电脑的系统：nil = Mac，"windows" = Windows 版服务端（组合键要翻译，见 KeyCombo.onWindows）
     var platform: String? = nil
+    /// Mac 上语音工具（Chatterfly）自己设的语音快捷键。不为空时手机可以发 KeyCombo.voiceTool，
+    /// 由 Mac 照这个按（每次按下前 Mac 会重新读一遍，在 Chatterfly 里改了也跟得上）
+    var voiceShortcut: VoiceShortcut? = nil
 
     var isWindows: Bool { platform == "windows" }
 }

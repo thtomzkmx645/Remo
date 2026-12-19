@@ -116,6 +116,9 @@ struct AppSettings: Codable, Hashable {
     var keepAwake = true
     var leftHanded = false
     var showMascot = true
+    /// 按住说话时照 Mac 上语音工具（Chatterfly）自己设的快捷键按（Mac 读出来告诉手机）。
+    /// 读不到时（没装 Chatterfly、连的是 Windows）用下面的 voiceKey
+    var voiceFollowsTool = true
     /// 按住说话时在 Mac 上按住的键（默认 ⌥C，对应 Mac 上的语音输入工具）
     var voiceKey = KeyCombo(key: "c", mods: [.opt])
     /// 连 Windows 时按住的键，用 Windows 的说法（⌘ = Win 键，发过去不再翻译）。nil = 把 voiceKey 翻译过去
@@ -137,6 +140,8 @@ extension AppSettings {
         leftHanded = try c.decodeIfPresent(Bool.self, forKey: .leftHanded) ?? d.leftHanded
         showMascot = try c.decodeIfPresent(Bool.self, forKey: .showMascot) ?? d.showMascot
         voiceKey = try c.decodeIfPresent(KeyCombo.self, forKey: .voiceKey) ?? d.voiceKey
+        // 以前自己改过语音键的（比如用别的语音工具），升级后照旧用自己设的
+        voiceFollowsTool = try c.decodeIfPresent(Bool.self, forKey: .voiceFollowsTool) ?? (voiceKey == d.voiceKey)
         windowsVoiceKey = try c.decodeIfPresent(KeyCombo.self, forKey: .windowsVoiceKey)
         submitAfterVoice = try c.decodeIfPresent(Bool.self, forKey: .submitAfterVoice) ?? d.submitAfterVoice
         usePhoneMic = try c.decodeIfPresent(Bool.self, forKey: .usePhoneMic) ?? d.usePhoneMic

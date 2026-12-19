@@ -292,7 +292,7 @@ final class IslandController: IslandActionHandling {
             try? await Task.sleep(for: .milliseconds(450))
             guard session == my, state.phase == .connecting else { return }
         }
-        link.islandVoiceDown(store.settings.voiceKey)
+        link.islandVoiceDown(link.voiceKeyToSend)
         update { $0.phase = .listening; $0.since = .now }
         startWatchdog(my)
         // Mac 会马上回复有没有切到手机麦克风：没切过去就停下来说清楚，别悄悄用 Mac 的麦克风

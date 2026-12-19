@@ -170,7 +170,9 @@ final class DemoComputer: @unchecked Sendable {
                                     trackpad: o.windows ? nil : MacTrackpadPrefs(hasTrackpad: true, secondaryClick: true,
                                         naturalScroll: true, threeFingerDrag: true, spacesFingers: 4, missionFingers: 4,
                                         pinchZoom: true),
-                                    platform: o.windows ? "windows" : nil)))
+                                    platform: o.windows ? "windows" : nil,
+                                    // 演示：假装 Mac 上装了 Chatterfly，语音键是它默认的 ⌥C
+                                    voiceShortcut: o.windows ? nil : VoiceShortcut(tool: "Chatterfly", keys: ["lopt", "c"]))))
             c.send(.frontApp(bundleID: front, name: name(front)))
             c.send(.asks(asks))
         case .requestApps(let favorites):
@@ -186,8 +188,11 @@ final class DemoComputer: @unchecked Sendable {
             setFront(running[(i + (forward ? 1 : running.count - 1)) % running.count])
         case .ping(let pid):
             c.send(.pong(id: pid, fastReceived: 0))
-        case .voice(_, let down, let phoneMic):
-            if down { count("按住说话"); c.send(.voiceStatus(phoneMic: phoneMic)) }
+        case .voice(let combo, let down, let phoneMic):
+            if down {
+                count(combo == .voiceTool ? "按住说话（照 Chatterfly 的键）" : "按住说话（\(combo.display)）")
+                c.send(.voiceStatus(phoneMic: phoneMic))
+            }
         case .voiceEnd(_, let end):
             if end == .awaitText {
                 queue.asyncAfter(deadline: .now() + 0.8) { c.send(.voiceDone(typed: true)) }

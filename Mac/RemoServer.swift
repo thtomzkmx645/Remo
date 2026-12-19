@@ -298,6 +298,9 @@ final class RemoServer {
         if session.deviceName != nil { publishDevices() }
     }
 
+    /// 读不到语音工具的快捷键时按的键（Chatterfly 默认的 ⌥C）
+    private static let fallbackVoiceKeys = ["lopt", "c"]
+
     private func handle(_ message: ClientMessage, from s: ClientSession) {
         let injector = self.injector
         switch message {
@@ -311,7 +314,8 @@ final class RemoServer {
                                                accessibilityGranted: AXIsProcessTrusted(),
                                                phoneMic: phoneMic.isAvailable,
                                                voiceEnd: true,
-                                               trackpad: TrackpadPrefsReader.read())))
+                                               trackpad: TrackpadPrefsReader.read(),
+                                               voiceShortcut: ChatterflyShortcut.voice())))
             if let port = udpPort { s.connection.send(.fastChannel(port: port)) }
             if let f = front { s.connection.send(.frontApp(bundleID: f.bundleID, name: f.name)) }
             s.connection.send(.asks(approvals.current))
@@ -347,9 +351,18 @@ final class RemoServer {
                 s.voicePhone = usePhone
                 log.notice("说话：\(usePhone ? "用手机麦克风" : "用 Mac 自己的麦克风", privacy: .public)（手机要求用手机麦克风：\(wantPhone)）")
                 s.connection.send(.voiceStatus(phoneMic: usePhone))
+                // 手机让 Mac 照语音工具自己的快捷键按：按之前重新读一遍（在 Chatterfly 里改了也跟得上）
+                let toolKeys = combo == .voiceTool ? (ChatterflyShortcut.voice()?.keys ?? Self.fallbackVoiceKeys) : nil
+                if let toolKeys { log.notice("说话：按 Chatterfly 的语音键 \(VoiceShortcut(tool: "", keys: toolKeys).display, privacy: .public)") }
                 inputQueue.async {
                     if let settle { Thread.sleep(forTimeInterval: settle) }
-                    injector.keyHold(combo, down: true)
+                    if let toolKeys {
+                        if !injector.holdKeys(toolKeys, as: combo, down: true) {
+                            injector.holdKeys(Self.fallbackVoiceKeys, as: combo, down: true)
+                        }
+                    } else {
+                        injector.keyHold(combo, down: true)
+                    }
                 }
             } else {
                 s.heldKeys.remove(combo)

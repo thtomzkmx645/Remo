@@ -68,10 +68,9 @@ struct SettingsView: View {
                 if hasWindows {
                     if hasMac || store.pairedMacs.isEmpty {
                         NavigationLink {
-                            Form { KeyComboEditor(combo: $store.settings.voiceKey) }
-                                .navigationTitle("Mac 上的语音键")
+                            MacVoiceKeyView().navigationTitle("Mac 上的语音键")
                         } label: {
-                            LabeledContent("Mac 上的语音键", value: store.settings.voiceKey.display)
+                            LabeledContent("Mac 上的语音键", value: macVoiceLabel)
                         }
                     }
                     NavigationLink {
@@ -81,10 +80,9 @@ struct SettingsView: View {
                     }
                 } else {
                     NavigationLink {
-                        Form { KeyComboEditor(combo: $store.settings.voiceKey) }
-                            .navigationTitle("语音键")
+                        MacVoiceKeyView().navigationTitle("语音键")
                     } label: {
-                        LabeledContent("语音键", value: store.settings.voiceKey.label)
+                        LabeledContent("语音键", value: macVoiceLabel)
                     }
                 }
                 Toggle("用手机麦克风", isOn: $store.settings.usePhoneMic)
@@ -96,7 +94,7 @@ struct SettingsView: View {
             } header: {
                 Text("语音输入")
             } footer: {
-                Text("按住「按住说话」时，Mac 上会一直按住这个键，松开就松开。把它设成 Mac 上语音输入工具的快捷键。\n打开「用手机麦克风」后，从手机按住说话时用 iPhone 收音，声音实时传给 Mac；在 Mac 上直接说话还是用 Mac 选的麦克风。")
+                Text("按住「按住说话」时，Mac 上会一直按住语音键，松开就松开。语音键默认跟随 Mac 上 Chatterfly 设置的快捷键，无需另行设置。\n打开「用手机麦克风」后，从手机按住说话时用 iPhone 收音，声音实时传给 Mac；在 Mac 上直接说话还是用 Mac 选的麦克风。")
             }
 
             Section("显示") {
@@ -112,6 +110,16 @@ struct SettingsView: View {
         }
         .navigationTitle("设置")
         .sheet(isPresented: $showPairing) { PairingView() }
+    }
+
+    /// 跟随 Chatterfly 且读到了它的快捷键：显示「Chatterfly · 左⌥ + C」；否则显示手动设的键
+    private var macVoiceLabel: String {
+        if store.settings.voiceFollowsTool {
+            if let s = link.voiceShortcut { return "\(s.tool) · \(s.display)" }
+            // 还没连上 Mac（或连的是 Windows），不知道 Chatterfly 用的是哪个键
+            if !link.isConnected || link.isWindows { return "跟随 Chatterfly" }
+        }
+        return store.settings.voiceKey.display
     }
 
     private var hasWindows: Bool { store.pairedMacs.contains { $0.platform == "windows" } }
@@ -139,6 +147,49 @@ struct SettingsView: View {
 }
 
 /// 「Windows 上的语音键」：直接用 Windows 的键名（Win、Ctrl、Alt），可以只按住一个修饰键（比如右 Ctrl）
+/// Mac 上的语音键：默认跟随 Chatterfly 自己设的快捷键（Mac 读出来告诉手机），也可以手动指定
+struct MacVoiceKeyView: View {
+    @Environment(Store.self) private var store
+    @Environment(MacLink.self) private var link
+
+    var body: some View {
+        @Bindable var store = store
+        let follow = store.settings.voiceFollowsTool
+        let shortcut = link.isWindows ? nil : link.voiceShortcut
+        Form {
+            Section {
+                Toggle("跟随 Chatterfly 的快捷键", isOn: $store.settings.voiceFollowsTool.animation())
+                if follow {
+                    LabeledContent("Chatterfly 的语音键", value: shortcut?.display ?? (link.isConnected && !link.isWindows ? "未读取到" : "连上 Mac 后读取"))
+                }
+            } footer: {
+                Text(followFooter(follow: follow, shortcut: shortcut))
+            }
+            // 不跟随，或者这台 Mac 上读不到 Chatterfly 的快捷键时，用这里设的键
+            if !follow || (link.isConnected && shortcut == nil) {
+                Section {
+                    KeyComboEditor(combo: $store.settings.voiceKey)
+                } header: {
+                    Text(follow ? "读不到时使用" : "手动指定")
+                } footer: {
+                    Text("设成 Mac 上语音输入工具的快捷键。按住「按住说话」时，Mac 上会一直按住这个键。")
+                }
+            }
+        }
+    }
+
+    private func followFooter(follow: Bool, shortcut: VoiceShortcut?) -> String {
+        guard follow else { return "关闭后使用下方手动指定的按键。" }
+        if shortcut != nil {
+            return "Remo 会读取 Mac 上 Chatterfly 设置的语音输入快捷键，按住说话时在 Mac 上按住这组键。在 Chatterfly 中修改快捷键后，下次按住说话即按新的按键。"
+        }
+        if link.isConnected, !link.isWindows {
+            return "这台 Mac 上没有读取到 Chatterfly 的语音快捷键（可能未安装 Chatterfly，或 Mac 上的 Remo 版本较旧），暂时使用下方的按键。"
+        }
+        return "连接 Mac 后，Remo 会读取 Chatterfly 设置的语音输入快捷键，无需另行设置。"
+    }
+}
+
 struct WindowsVoiceKeyView: View {
     @Environment(Store.self) private var store
     @State private var custom = ""

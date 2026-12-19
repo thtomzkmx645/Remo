@@ -218,6 +218,15 @@ final class MacLink {
     /// Mac 能不能用手机麦克风（装了虚拟麦克风驱动）
     var macSupportsPhoneMic: Bool { mac?.phoneMic == true }
 
+    /// Mac 读到的语音工具快捷键（Chatterfly 的设置）
+    var voiceShortcut: VoiceShortcut? { mac?.voiceShortcut }
+
+    /// 按住说话时发给 Mac 的键：跟随语音工具、并且 Mac 读到了它的快捷键，就让 Mac 照那个按；否则用自己设的
+    var voiceKeyToSend: KeyCombo {
+        if store.settings.voiceFollowsTool, voiceShortcut != nil { return .voiceTool }
+        return store.settings.voiceKey
+    }
+
     /// 按下说话键。能用手机麦克风就先开始录音，Mac 收到后切麦克风、按热键。
     func voiceDown(_ combo: KeyCombo) {
         finishVoice()   // 上一次还在收尾就立刻结束

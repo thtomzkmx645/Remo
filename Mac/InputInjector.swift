@@ -237,6 +237,7 @@ final class InputInjector {
         "rshift": Modifier(flag: CGEventFlags.maskShift.rawValue, device: 0x04, code: CGKeyCode(kVK_RightShift)),
         "ropt": Modifier(flag: CGEventFlags.maskAlternate.rawValue, device: 0x40, code: CGKeyCode(kVK_RightOption)),
         "rctrl": Modifier(flag: CGEventFlags.maskControl.rawValue, device: 0x2000, code: CGKeyCode(kVK_RightControl)),
+        "lcmd": cmd, "lshift": shift, "lopt": opt, "lctrl": ctrl,
     ]
 
     /// 键名 → ANSI 键码
@@ -334,6 +335,34 @@ final class InputInjector {
             guard let r = held.removeValue(forKey: combo) ?? resolve(combo) else { return }
             if case .modifier = r.target { press(r, down: false) } else { withASCIIInput { press(r, down: false) } }
         }
+    }
+
+    /// 按住 / 松开一组键（语音工具自己的快捷键，见 VoiceShortcut）：修饰键分左右，按顺序按下，松开时反过来。
+    /// combo 只是记号：按下时记住实际按的键，之后用 keyHold(combo, down: false) 也能照它松开（断线时会这样）。
+    /// 返回 false 表示有认不出的键，什么都没按
+    @discardableResult
+    func holdKeys(_ keys: [String], as combo: KeyCombo, down: Bool) -> Bool {
+        guard down else { keyHold(combo, down: false); return true }
+        guard held[combo] == nil else { return true }
+        var mods: [Modifier] = []
+        var target: Target?
+        for name in keys {
+            if let m = Self.modifierKeys[name] {
+                mods.append(m)
+            } else if target == nil, let code = Self.keyCodes[name] {
+                target = .key(CGKeyCode(code), extra: Self.extraFlags(name))
+            } else {
+                log.notice("语音键里有认不出的键：\(name, privacy: .public)")
+                return false
+            }
+        }
+        // 只有修饰键（比如「右⌃ + 右⇧」「fn」）：最后一个当主键
+        if target == nil, let last = mods.popLast() { target = .modifier(last) }
+        guard let target else { return false }
+        let r = Resolved(mods: mods, target: target)
+        if case .modifier = target { press(r, down: true) } else { withASCIIInput { press(r, down: true) } }
+        held[combo] = r
+        return true
     }
 
     /// 按下：先逐个按修饰键（flagsChanged），再按主键；松开：反过来。

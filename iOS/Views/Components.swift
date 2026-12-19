@@ -205,7 +205,7 @@ struct VoiceButton: View {
         intent = .insert
         dragX = 0
         onHold?(.insert)
-        let k = store.settings.voiceKey
+        let k = link.voiceKeyToSend
         held = k
         link.voiceDown(k)
     }

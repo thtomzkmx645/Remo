@@ -21,6 +21,11 @@ enum ChatterflyMic {
 
     /// 它现在选的麦克风（读它的设置文件；它改了以后一两秒内才会存盘，只用来记原来的值）
     static func currentUID() -> String? {
+        preferences()?["kSGSpeechAudioInputDeviceUID"] as? String
+    }
+
+    /// 它当前登录用户的设置（UserPreferences.plist）。只读设置项，不碰词库和输入记录
+    static func preferences() -> [String: Any]? {
         let base = URL(fileURLWithPath: NSHomeDirectory())
             .appendingPathComponent("Library/Application Support/Chatterfly/InputMethod")
         let fm = FileManager.default
@@ -39,10 +44,8 @@ enum ChatterflyMic {
                 return (f, d)
             }
             .max { $0.1 < $1.1 }?.0
-        guard let newest, let data = try? Data(contentsOf: newest),
-              let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-        else { return nil }
-        return plist["kSGSpeechAudioInputDeviceUID"] as? String
+        guard let newest, let data = try? Data(contentsOf: newest) else { return nil }
+        return try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
     }
 
     /// 让它改用 uid 这个麦克风。返回 false 表示没装 Chatterfly
@@ -137,5 +140,25 @@ final class ChatterflyVoiceState: NSObject, @unchecked Sendable {
             queue.asyncAfter(deadline: .now() + 0.03, execute: check)
         }
         queue.async(execute: check)
+    }
+}
+
+/// Chatterfly 的语音输入快捷键（它的设置里叫 YBSpeechShortcut_voice，比如「左⌥ + C」「右⌃ + 右⇧」）。
+/// 手机按住说话时 Mac 照它按住，松开时松开（Chatterfly 的每种快捷键都支持按住说话、松开结束），
+/// 这样不用在手机上另外设语音键，换了 Mac、在 Chatterfly 里改了快捷键都跟得上
+enum ChatterflyShortcut {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var last: VoiceShortcut?
+
+    /// 读一遍它现在的设置；没装、读不到或认不出时返回上次读到的（都没有就是 nil）
+    static func voice() -> VoiceShortcut? {
+        guard ChatterflyMic.installed else { return nil }
+        let fresh = ChatterflyMic.preferences()?["YBSpeechShortcut_voice"].flatMap { VoiceShortcut(chatterfly: $0) }
+        lock.lock(); defer { lock.unlock() }
+        if let fresh {
+            if fresh != last { log.notice("Chatterfly 的语音键：\(fresh.display, privacy: .public)") }
+            last = fresh
+        }
+        return last
     }
 }
